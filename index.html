@@ -5,7 +5,6 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MBI Banten - QR Scanner</title>
-
   <script src="https://unpkg.com/html5-qrcode"></script>
 
   <style>
@@ -16,7 +15,6 @@
       padding: 20px;
       color: #17324d;
     }
-
     .container {
       max-width: 480px;
       margin: auto;
@@ -25,12 +23,7 @@
       border-radius: 14px;
       box-shadow: 0 3px 12px rgba(0,0,0,0.08);
     }
-
-    h2 {
-      text-align: center;
-      color: #07366B;
-    }
-
+    h2 { text-align: center; color: #07366B; }
     button {
       width: 100%;
       padding: 14px;
@@ -42,12 +35,7 @@
       font-size: 16px;
       cursor: pointer;
     }
-
-    #reader {
-      width: 100%;
-      margin-top: 18px;
-    }
-
+    #reader { width: 100%; margin-top: 18px; }
     #status {
       margin-top: 18px;
       padding: 14px;
@@ -62,38 +50,63 @@
 <body>
   <div class="container">
     <h2>ABSENSI QR MBI BANTEN</h2>
-
     <p style="text-align:center">
       Arahkan kamera ke QR Code anggota MBI Banten.
     </p>
-
-    <button id="startButton" onclick="startScanner()">
-      MULAI SCAN QR
+    <button id="startButton" onclick="startScanner()" disabled>
+      MENUNGGU APLIKASI ABSENSI
     </button>
-
     <div id="reader"></div>
-
-    <div id="status">
-      Menunggu kamera dibuka...
-    </div>
+    <div id="status">Menghubungkan ke aplikasi Absensi MBI...</div>
   </div>
 
   <script>
     let scanner = null;
     let processing = false;
+    let parentOrigin = null;
+    let readyTimer = null;
 
     function showStatus(message) {
       document.getElementById("status").textContent = message;
     }
 
-    function startScanner() {
+    function sendReady() {
       if (!window.opener || window.opener.closed) {
-        showStatus("Halaman scanner harus dibuka dari aplikasi Absensi MBI.");
+        showStatus("Buka scanner melalui aplikasi Absensi MBI.");
         return;
       }
 
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        showStatus("Browser tidak mendukung akses kamera.");
+      if (!document.referrer) {
+        showStatus("Asal aplikasi tidak terdeteksi. Tutup halaman ini dan buka scanner dari aplikasi Absensi MBI.");
+        return;
+      }
+
+      parentOrigin = new URL(document.referrer).origin;
+
+      window.opener.postMessage(
+        { type: "MBI_SCANNER_READY" },
+        parentOrigin
+      );
+    }
+
+    window.addEventListener("message", function(event) {
+      if (event.source !== window.opener) return;
+      if (!parentOrigin || event.origin !== parentOrigin) return;
+      if (!event.data || event.data.type !== "MBI_SCANNER_INIT") return;
+
+      document.getElementById("startButton").disabled = false;
+      document.getElementById("startButton").textContent = "MULAI SCAN QR";
+      showStatus("Terhubung. Silakan mulai scan QR anggota.");
+      
+      if (readyTimer) {
+        clearInterval(readyTimer);
+        readyTimer = null;
+      }
+    });
+
+    function startScanner() {
+      if (!parentOrigin || !window.opener || window.opener.closed) {
+        showStatus("Aplikasi Absensi MBI tidak terhubung.");
         return;
       }
 
@@ -103,10 +116,7 @@
 
       scanner.start(
         { facingMode: "environment" },
-        {
-          fps: 10,
-          qrbox: { width: 250, height: 250 }
-        },
+        { fps: 10, qrbox: { width: 250, height: 250 } },
         onScanSuccess
       ).catch(error => {
         document.getElementById("startButton").disabled = false;
@@ -116,22 +126,25 @@
 
     function onScanSuccess(decodedText) {
       if (processing) return;
-
       processing = true;
+
       showStatus("QR berhasil dibaca. Mengirim hasil scan...");
 
       scanner.stop().then(() => {
-        const targetOrigin = new URL(document.referrer).origin;
+        if (!window.opener || window.opener.closed) {
+          showStatus("Aplikasi Absensi MBI sudah tertutup.");
+          return;
+        }
 
         window.opener.postMessage(
           {
             type: "MBI_QR_SCAN",
             token: decodedText
           },
-          targetOrigin
+          parentOrigin
         );
 
-        showStatus("Hasil scan telah dikirim. Silakan kembali ke aplikasi Absensi MBI.");
+        showStatus("Hasil scan dikirim. Silakan kembali ke aplikasi Absensi MBI.");
         setTimeout(() => window.close(), 1200);
 
       }).catch(error => {
@@ -139,6 +152,9 @@
         showStatus("Gagal menghentikan kamera: " + error);
       });
     }
+
+    sendReady();
+    readyTimer = setInterval(sendReady, 1000);
   </script>
 </body>
 </html>
